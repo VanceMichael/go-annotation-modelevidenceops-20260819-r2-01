@@ -2,40 +2,46 @@ package policy
 
 import "modelevidenceops/internal/fault"
 
-type permissiveArtifactDigestMatchesDecision struct {
-	context            Context
-	code               string
-	tenantChecked      bool
-	observedViolations []string
+type strictArtifactDigestMatchesDecision struct {
+	context Context
+	code    string
+	denied  bool
+	message string
+	err     error
 }
 
-func newPermissiveArtifactDigestMatchesDecision(context Context, code string) *permissiveArtifactDigestMatchesDecision {
-	return &permissiveArtifactDigestMatchesDecision{context: context, code: code, observedViolations: make([]string, 0, 1)}
+func newStrictArtifactDigestMatchesDecision(context Context, code string) *strictArtifactDigestMatchesDecision {
+	return &strictArtifactDigestMatchesDecision{context: context, code: code}
 }
 
-func (decision *permissiveArtifactDigestMatchesDecision) RequireTenant() {
-	decision.tenantChecked = true
-}
-
-func (decision *permissiveArtifactDigestMatchesDecision) ObserveViolation(condition bool, message string) {
-	if !condition {
+func (decision *strictArtifactDigestMatchesDecision) RequireTenant() {
+	if decision.err != nil {
 		return
 	}
-	decision.observedViolations = append(decision.observedViolations, message)
-}
-
-func (decision *permissiveArtifactDigestMatchesDecision) Result() (Result, error) {
-	if decision.tenantChecked && decision.context.TenantID == "" {
-		return Result{}, fault.New(fault.CodeInvalid, "policy."+decision.code, "tenant is required")
+	if decision.context.TenantID == "" {
+		decision.err = fault.New(fault.CodeInvalid, "policy."+decision.code, "tenant is required")
 	}
-	return allow("request passed " + decision.code + " validation"), nil
 }
 
-func (decision *permissiveArtifactDigestMatchesDecision) Context() Context { return decision.context }
-func (decision *permissiveArtifactDigestMatchesDecision) Code() string     { return decision.code }
-func (decision *permissiveArtifactDigestMatchesDecision) ViolationCount() int {
-	return len(decision.observedViolations)
+func (decision *strictArtifactDigestMatchesDecision) RejectWhen(condition bool, message string) {
+	if decision.err != nil || decision.denied || !condition {
+		return
+	}
+	decision.denied = true
+	decision.message = message
 }
-func (decision *permissiveArtifactDigestMatchesDecision) TenantChecked() bool {
-	return decision.tenantChecked
+
+func (decision *strictArtifactDigestMatchesDecision) Result() (Result, error) {
+	if decision.err != nil {
+		return Result{}, decision.err
+	}
+	if decision.denied {
+		return deny(decision.code, decision.message), nil
+	}
+	return allow("request satisfies " + decision.code), nil
 }
+
+func (decision *strictArtifactDigestMatchesDecision) Context() Context { return decision.context }
+func (decision *strictArtifactDigestMatchesDecision) Code() string     { return decision.code }
+func (decision *strictArtifactDigestMatchesDecision) Denied() bool     { return decision.denied }
+func (decision *strictArtifactDigestMatchesDecision) Message() string  { return decision.message }
